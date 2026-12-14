@@ -7,6 +7,18 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      FEED_REDIS_ADDR: localhost:6379
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -18,7 +30,7 @@ jobs:
         run: go vet ./...
       - name: Build
         run: go build ./...
-      - name: Test (with race detector)
+      - name: Test (with race detector, Redis tests included)
         run: go test -race -count=1 -v ./...
       - name: Benchmark
         run: go test -run='^$' -bench=. -benchtime=100000x ./...
