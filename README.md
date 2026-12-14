@@ -6,7 +6,7 @@ Live like and comment counters for a feed, in Go. Changes are added up in memory
 
 I wrote this from scratch as a public example of the feed counter work I've done in production. That code belongs to a client and is under NDA, so this repo shares the approach and none of the code.
 
-This is part 1. It has the batching counter, the fan-out hub, the HTTP and WebSocket API and an in-memory store. A Redis store and a small Next.js page come next.
+So far it has the batching counter, the fan-out hub, the HTTP and WebSocket API, an in-memory store and a Redis store. A small Next.js page comes next.
 
 ## How a like travels
 
@@ -30,6 +30,21 @@ go run ./cmd/feed-live -addr :8080 -flush 200ms
 curl -X POST localhost:8080/posts/p1/likes
 ```
 
+## Redis store
+
+Without `-redis` the totals live in memory and are lost on restart. With it they go to Redis:
+
+```
+docker run -d -p 6379:6379 redis:7-alpine
+go run ./cmd/feed-live -redis localhost:6379
+```
+
+Each post is one hash, so `HGETALL feed:post:p1` shows `likes` and `comments`. A flush sends one `HINCRBY` per changed counter inside `MULTI`/`EXEC`, which means one round trip for the whole batch, and other clients never see half of it. Reads use one `HMGET` per post in a single pipeline.
+
+Because every write is an increment, you can run several instances against the same Redis, each with its own counter, and the totals still add up. A test runs two counters with 2,000 likes between them and checks the stored total.
+
+Redis doesn't roll back a transaction when one command in it fails (for example a key that holds a different type), so keep the key prefix to this service. The store takes a plain `*redis.Client`; Redis Cluster isn't supported because one batch can touch posts on different slots.
+
 ## Behaviour worth knowing
 
 | Case | What happens |
@@ -47,10 +62,11 @@ Known gaps I plan to close: a store write that times out after it actually succe
 
 ```
 go test -race ./...
+FEED_REDIS_ADDR=localhost:6379 go test -race ./...   # Redis tests too
 go test -run='^$' -bench=. ./...
 ```
 
-The tests cover batching, early flush, failed writes that keep their changes, 10,000 adds from 50 goroutines, slow watchers, unsubscribe, the HTTP API and a real WebSocket client that watches likes arrive. CI runs them with the race detector on every push.
+The tests cover batching, early flush, failed writes that keep their changes, 10,000 adds from 50 goroutines, slow watchers, unsubscribe, the HTTP API and a real WebSocket client that watches likes arrive. The Redis tests check the hash layout, totals across batches, a cancelled write that the counter keeps and retries, two instances sharing one Redis, and the HTTP API on top of Redis. They are skipped when `FEED_REDIS_ADDR` is unset and fail if it is set but Redis can't be reached. CI starts a Redis 7 service container and runs everything with the race detector on every push.
 
 ## License
 

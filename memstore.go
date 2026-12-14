@@ -5,8 +5,8 @@ import (
 	"sync"
 )
 
-// MemStore is an in-memory Store for tests and the local demo. A Redis store
-// with the same interface is planned next.
+// MemStore is an in-memory Store for tests and the local demo. RedisStore is
+// the one to use when more than one instance runs.
 type MemStore struct {
 	mu     sync.Mutex
 	totals map[Key]int64
