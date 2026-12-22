@@ -34,3 +34,33 @@ jobs:
         run: go test -race -count=1 -v ./...
       - name: Benchmark
         run: go test -run='^$' -bench=. -benchtime=100000x ./...
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Start the Go server
+        run: |
+          go build -o /tmp/feed-live ./cmd/feed-live
+          /tmp/feed-live -addr :8080 -allow-origin http://localhost:3000 &
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS localhost:8080/posts/p1
+      - name: Install
+        working-directory: web
+        run: npm install --no-audit --no-fund
+      - name: Typecheck
+        working-directory: web
+        run: npm run typecheck
+      - name: Test (against the Go server too)
+        working-directory: web
+        env:
+          FEED_API_URL: http://localhost:8080
+        run: npm test
+      - name: Build
+        working-directory: web
+        run: npm run build
