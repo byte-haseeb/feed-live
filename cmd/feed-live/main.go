@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ func main() {
 	every := flag.Duration("flush", 200*time.Millisecond, "how often counts are written to the store")
 	redisAddr := flag.String("redis", "", "Redis address, e.g. localhost:6379 (empty = in-memory store)")
 	prefix := flag.String("redis-prefix", "feed:", "prefix for Redis keys")
+	origins := flag.String("allow-origin", "", "comma-separated origins of pages that may call the API, e.g. http://localhost:3000")
 	flag.Parse()
 
 	var store feed.Store = feed.NewMemStore()
@@ -48,7 +50,10 @@ func main() {
 		FlushEvery: *every,
 		OnError:    func(err error) { log.Printf("flush failed, will retry: %v", err) },
 	})
-	httpSrv := &http.Server{Addr: *addr, Handler: srv, ReadHeaderTimeout: 5 * time.Second}
+	if *origins != "" {
+		srv.AllowOrigins(strings.Split(*origins, ",")...)
+	}
+	httpSrv :=&http.Server{Addr: *addr, Handler: srv, ReadHeaderTimeout: 5 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
