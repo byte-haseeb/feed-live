@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -30,6 +32,7 @@ type Server struct {
 	hub      *Hub
 	upgrader websocket.Upgrader
 	mux      *http.ServeMux
+	origins  map[string]bool
 }
 
 // NewServer wires a Counter and a Hub over store. opts.OnFlush is replaced:
@@ -45,8 +48,36 @@ func NewServer(store Store, opts Options) *Server {
 	return s
 }
 
+// AllowOrigins lets pages served from the given origins (for example
+// "http://localhost:3000") read the API and open the WebSocket. Without it only
+// same-origin pages can. Call it before the server starts handling requests.
+func (s *Server) AllowOrigins(origins ...string) {
+	s.origins = make(map[string]bool, len(origins))
+	for _, o := range origins {
+		s.origins[o] = true
+	}
+	s.upgrader.CheckOrigin = s.checkOrigin
+}
+
+func (s *Server) checkOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" || s.origins[origin] {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && strings.EqualFold(u.Host, r.Host)
+}
+
 // ServeHTTP implements http.Handler.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if len(s.origins) > 0 {
+		w.Header().Add("Vary", "Origin")
+		if origin := r.Header.Get("Origin"); s.origins[origin] {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+		}
+	}
+	s.mux.ServeHTTP(w, r)
+}
 
 // Hub returns the server's hub (handy for metrics and tests).
 func (s *Server) Hub() *Hub { return s.hub }

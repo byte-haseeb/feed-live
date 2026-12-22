@@ -373,6 +373,50 @@ func TestWebSocketGetsSnapshotThenLiveTotals(t *testing.T) {
 	eventually(t, "watcher removed", func() bool { return srv.Hub().Watchers("p1") == 0 })
 }
 
+func TestAllowOrigins(t *testing.T) {
+	const page = "http://localhost:3000"
+
+	dial := func(ts *httptest.Server, origin string) bool {
+		wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/posts/p1/live"
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {origin}})
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
+	}
+	allowHeader := func(ts *httptest.Server, origin string) string {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/posts/p1/likes", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", origin)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.Header.Get("Access-Control-Allow-Origin")
+	}
+
+	_, closed := newTestServer(t, Options{FlushEvery: time.Hour})
+	if dial(closed, page) || allowHeader(closed, page) != "" {
+		t.Fatal("another origin was allowed by default")
+	}
+
+	srv, open := newTestServer(t, Options{FlushEvery: time.Hour})
+	srv.AllowOrigins(page) // before the first request
+	if !dial(open, page) || allowHeader(open, page) != page {
+		t.Fatal("the listed origin was refused")
+	}
+	if !dial(open, open.URL) {
+		t.Fatal("same-origin WebSocket was refused")
+	}
+	if dial(open, "http://evil.example") || allowHeader(open, "http://evil.example") != "" {
+		t.Fatal("an unlisted origin was allowed")
+	}
+}
+
 func BenchmarkAdd(b *testing.B) {
 	c := NewCounter(NewMemStore(), Options{})
 	defer c.Close(context.Background())
