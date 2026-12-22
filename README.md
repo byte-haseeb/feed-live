@@ -6,7 +6,7 @@ Live like and comment counters for a feed, in Go. Changes are added up in memory
 
 I wrote this from scratch as a public example of the feed counter work I've done in production. That code belongs to a client and is under NDA, so this repo shares the approach and none of the code.
 
-So far it has the batching counter, the fan-out hub, the HTTP and WebSocket API, an in-memory store and a Redis store. A small Next.js page comes next.
+It has the batching counter, the fan-out hub, the HTTP and WebSocket API, an in-memory store, a Redis store, and a small Next.js page in `web/` that shows the counters moving.
 
 ## How a like travels
 
@@ -29,6 +29,21 @@ GET  /posts/{id}/live       WebSocket: a snapshot first, then [{"post","kind","t
 go run ./cmd/feed-live -addr :8080 -flush 200ms
 curl -X POST localhost:8080/posts/p1/likes
 ```
+
+## Web page
+
+Start the server and let the page's origin call it, then start the page (Node 20.9 or newer):
+
+```
+go run ./cmd/feed-live -allow-origin http://localhost:3000
+cd web && npm install && npm run dev
+```
+
+Open http://localhost:3000 in two windows and like a post in one of them. If the API runs somewhere else, set `NEXT_PUBLIC_FEED_API` before starting or building the page.
+
+When the connection drops, the page retries after about half a second and doubles the wait up to 10 seconds, with some randomness so open pages don't all return at once after a restart. The server sends a snapshot on every new connection, so the numbers are right again without a reload. Between snapshots the page keeps the higher of two totals, because a like you just made is in the POST reply before it is saved and a slightly older live total could otherwise pull the number back.
+
+Pages on other origins are refused unless you list them in `-allow-origin`.
 
 ## Redis store
 
@@ -56,7 +71,7 @@ Redis doesn't roll back a transaction when one command in it fails (for example 
 | Shutdown | `Close` stops the flusher and writes what is left. Later adds get `ErrClosed`. |
 | Process crashes | Up to one flush interval of changes is lost. That is the cost of write-behind, and why the interval is short. |
 
-Known gaps I plan to close: a store write that times out after it actually succeeded would be applied twice on retry (a batch ID would fix that), there is no per-user like state, so unlike isn't exposed over HTTP, and the WebSocket has no ping or reconnect handling yet.
+Known gaps I plan to close: a store write that times out after it actually succeeded would be applied twice on retry (a batch ID would fix that), there is no per-user like state, so unlike isn't exposed over HTTP, and the server sends no WebSocket pings, so a connection that dies silently is only noticed at the next write.
 
 ## Tests
 
@@ -64,9 +79,12 @@ Known gaps I plan to close: a store write that times out after it actually succe
 go test -race ./...
 FEED_REDIS_ADDR=localhost:6379 go test -race ./...   # Redis tests too
 go test -run='^$' -bench=. ./...
+cd web && npm test
 ```
 
 The tests cover batching, early flush, failed writes that keep their changes, 10,000 adds from 50 goroutines, slow watchers, unsubscribe, the HTTP API and a real WebSocket client that watches likes arrive. The Redis tests check the hash layout, totals across batches, a cancelled write that the counter keeps and retries, two instances sharing one Redis, and the HTTP API on top of Redis. They are skipped when `FEED_REDIS_ADDR` is unset and fail if it is set but Redis can't be reached. CI starts a Redis 7 service container and runs everything with the race detector on every push.
+
+The web tests cover reconnecting, snapshots, stopping and out-of-order totals with a fake socket. CI also runs the page's client code against the real Go server and builds the page.
 
 ## License
 
